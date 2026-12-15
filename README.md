@@ -57,15 +57,19 @@ That's all.
 
 ## Input
 
-- Content can be specified via std in or input files.
-- By default, input file names should begin with `Mkfile` or `mkfile`.
-- Files are read in lexicographic order.
-- The contents of the files are concatenated.
+- Content can be specified via stdin or input files: if stdin is a terminal, files are read; otherwise content is read from stdin, which must not be empty.
+- By default, input files matching `[Mm]kfile*` are searched for in the current directory and its parents; the nearest ancestor containing a match wins. Scripts execute with that directory as the working directory, so relative paths in segments are resolved relative to the mkfile.
+- Use `-I`/`--input <pattern>` (a glob) to change the input files; the pattern is searched upward the same way.
+- Files are read in lexicographic order and concatenated with newlines.
 
 ## Output
 
-- By default, a temporary file will be created and executed.
-- If you pipe the program to something then the std out will be used.
+By default, a temporary file will be created and executed. If you pipe the program to something then the std out will be used. The printer can also be selected explicitly with `-P`/`--printer`:
+
+- `executor` (default on a terminal): write the resolved content to a temporary file, execute it, and exit with its exit code.
+- `stdout` (default when piped): print the resolved content to standard output.
+- `targets`: list the matching segment names (see [Listing targets](#listing-targets)).
+- `desugar-debug`: print the content after syntax desugaring (templates, groups, glob patterns), for debugging mkfiles.
 
 ## Syntax sugar
 
@@ -180,6 +184,26 @@ l/lib2/build:
 
 app: l/lib1/build l/lib2/build
     build app
+```
+
+## Listing targets
+
+`mk --printer targets <pattern>` (short: `-P targets`) lists the segment names matching the pattern, one per line. If the first lines of a segment are `#` comments, the text after each `#` is printed under the segment name as its description:
+
+```makefile
+test:
+    # Run the test suite
+    cargo test
+
+plain:
+    echo plain
+```
+
+```bash
+$ mk -P targets '*'
+test
+  Run the test suite
+plain
 ```
 
 ## Completions
