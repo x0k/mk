@@ -188,7 +188,7 @@ app: l/lib1/build l/lib2/build
 
 ## Listing targets
 
-`mk --printer targets <pattern>` (short: `-P targets`) lists the segment names matching the pattern, one per line. If the first lines of a segment are `#` comments, the text after each `#` is printed under the segment name as its description:
+`mk --printer targets <pattern>` (short: `-P targets`) lists the segment names matching the pattern, one per line. For each of a segment's first lines that contain a `#`, the text after the first `#` is printed under the segment name as a description line; extraction stops at the first line without a `#`:
 
 ```makefile
 test:
