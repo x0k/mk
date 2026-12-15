@@ -18,7 +18,7 @@ nix profile install github:x0k/mk
 
 ### Prebuilt binaries
 
-Binaries for Linux (x86_64/aarch64) and macOS (x86_64/aarch64) are attached to each [GitHub release](https://github.com/x0k/mk/releases), with checksums in `SHA256SUMS`. Download the archive for your platform, unpack it, and put the `mk` binary on your PATH. (mk is a Unix tool — its executor runs mkfiles as shell scripts — so there is no Windows build.)
+Binaries for Linux (x86_64/aarch64) and macOS (x86_64/aarch64) are attached to each [GitHub release](https://github.com/x0k/mk/releases), with checksums in `SHA256SUMS`. Download the archive for your platform, unpack it, and put the `mk` binary on your PATH.
 
 ## Syntax
 
