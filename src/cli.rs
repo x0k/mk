@@ -15,24 +15,7 @@ use super::printer::Printer;
 use super::segments_scanner::SegmentsScanner;
 use super::syntax;
 
-const META: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
 const DEFAULT_INPUT: &str = "[Mm]kfile*";
-
-struct Meta {
-    name: &'static str,
-    description: &'static str,
-    version: &'static str,
-}
-
-fn parse_meta() -> Option<Meta> {
-    let meta: &'static toml::Table = Box::leak(Box::new(toml::from_str(META).ok()?));
-    let package = meta.get("package")?.as_table()?;
-    Some(Meta {
-        name: package.get("name")?.as_str()?,
-        description: package.get("description")?.as_str()?,
-        version: package.get("version")?.as_str()?,
-    })
-}
 
 pub fn read_content_from_files(pattern: &str) -> Result<String, Box<dyn std::error::Error>> {
     let mut files = Vec::new();
@@ -81,10 +64,10 @@ fn targets_completer(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
         .collect()
 }
 
-fn build_cli(meta: &Meta) -> Command {
-    Command::new(meta.name)
-        .version(meta.version)
-        .about(meta.description)
+fn build_cli() -> Command {
+    Command::new(env!("CARGO_PKG_NAME"))
+        .version(env!("CARGO_PKG_VERSION"))
+        .about(env!("CARGO_PKG_DESCRIPTION"))
         .arg(
             Arg::new("target")
                 .help("target segment(s)")
@@ -124,11 +107,10 @@ fn print_completions<G: Generator>(g: G, cmd: &mut Command) {
 }
 
 pub fn get_matches() -> Result<Option<ArgMatches>, Box<dyn std::error::Error>> {
-    let meta = parse_meta().unwrap();
-    CompleteEnv::with_factory(|| build_cli(&meta)).complete();
-    let matches = build_cli(&meta).get_matches();
+    CompleteEnv::with_factory(build_cli).complete();
+    let matches = build_cli().get_matches();
     if let Some(generator) = matches.get_one::<Shell>("generate-completions").copied() {
-        let mut cmd = build_cli(&meta);
+        let mut cmd = build_cli();
         eprintln!("Generating completion file for {generator}...");
         print_completions(generator, &mut cmd);
         return Ok(None);
