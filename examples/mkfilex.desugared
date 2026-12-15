@@ -2,58 +2,58 @@
 
 p/libs:
     pushd packages/libs
-
+    
 p/libs/build: p/libs
     pnpm run build
 
 p/libs/dev: p/libs
     pnpm run dev
-
 p/libs:
+    
     popd
 
 p/testing:
     pushd packages/testing
+    
+p/testing/deps: p/testing p/libs/build
 
-p/testing/deps: p/libs/build p/testing
-
-p/testing/build: p/testing/deps /p/testing
+p/testing/build: p/testing p/testing/deps
     pnpm run build
 
-p/testing/dev: p/testing/deps p/testing
+p/testing/dev: p/testing p/testing/deps
     pnpm run dev
-
 p/testing:
+    
     popd
 
 c/design-patterns/factory:
     pushd content/design-patterns/factory
-
-c/design-patterns/factory/check: p/libs/build /p/testing/build c/design-patterns/factory
+    
+c/design-patterns/factory/check: c/design-patterns/factory p/libs/build p/testing/build
     pnpm run check
 
-c/design-patterns/factory/build: c/design-patterns/factory/check c/design-patterns/factory
+c/design-patterns/factory/build: c/design-patterns/factory c/design-patterns/factory/check
     pnpm run build
-
 c/design-patterns/factory:
+    
     popd
 
 app/ppp:
     pushd apps/ppp
+    
+app/ppp/deps: app/ppp p/libs/build p/testing/build c/design-patterns/factory/build
 
-app/ppp/deps: p/libs/build p/testing/build c/design-patterns/factory/build app/ppp
-
-app/ppp/dev: app/ppp/deps app/ppp
+app/ppp/dev: app/ppp app/ppp/deps
     pnpm run dev
 
-app/ppp/check: app/ppp/deps app/ppp
+app/ppp/check: app/ppp app/ppp/deps
     pnpm run check
-    
-app/ppp/build: app/ppp/check app/ppp
+
+app/ppp/build: app/ppp app/ppp/check
     pnpm run build
 
-app/ppp/preview: app/ppp/build app/ppp
+app/ppp/preview: app/ppp app/ppp/build
     pnpm run preview
-
 app/ppp:
+    
     popd

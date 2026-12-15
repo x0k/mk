@@ -77,6 +77,7 @@ By default, a temporary file will be created and executed. If you pipe the progr
 
 - `/` at the end of the segment name defines a group.
 - `/` at the beginning of the dependency name indicates that name should be left as is.
+- Empty lines inside a group do not end it; only a non-empty line dedented below the group indentation does.
 
 ```makefile
 

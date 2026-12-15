@@ -47,18 +47,18 @@ fn detect_group_indentation(content: &str) -> Option<&str> {
 }
 
 fn get_group_len(content: &str, indentation: &str) -> usize {
-    let mut shift = indentation.len();
-    loop {
-        let p = find_new_line_index(&content[shift..]);
-        if p.is_none() {
-            return content.len();
+    let mut len = 0;
+    for line in content.split_inclusive('\n') {
+        // Empty lines never end a group: they belong to the group no
+        // matter what follows, so a blank separator between inner
+        // segments does not lose the segments after it. Whitespace-only
+        // lines are judged by indentation like any other line.
+        if line != "\n" && !line.starts_with(indentation) {
+            break;
         }
-        shift += p.unwrap() + 1;
-        if !content[shift..].starts_with(indentation) {
-            return shift;
-        }
-        shift += indentation.len();
+        len += line.len();
     }
+    len
 }
 
 fn build_group_header(prefix: &str, content: &str, length: usize, deps: Vec<&str>) -> String {
@@ -84,13 +84,13 @@ fn build_group_header(prefix: &str, content: &str, length: usize, deps: Vec<&str
     [&content[..length - 1], ":", d_list.as_str()].join("")
 }
 
-fn remove_parent_indentation(content: &str, indentation_len: usize) -> String {
-    if indentation_len == 0 {
+fn remove_parent_indentation(content: &str, indentation: &str) -> String {
+    if indentation.is_empty() {
         return content.to_string();
     }
     content
         .lines()
-        .map(|c| &c[indentation_len..])
+        .map(|c| c.strip_prefix(indentation).unwrap_or(c))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -136,7 +136,7 @@ fn desugar_groups(content: &str, prefix: &str) -> String {
     let group_content = desugar_groups(
         remove_parent_indentation(
             &content[group_content_start..group_content_end],
-            group_indentation.len(),
+            group_indentation,
         )
         .as_str(),
         group_name_with_prefix.as_str(),
@@ -151,54 +151,59 @@ fn desugar_groups(content: &str, prefix: &str) -> String {
             s.to_string()
         })
     };
+    let render = |node: DesugaredNode| {
+        format!(
+            "{}:{}\n{}",
+            node.name,
+            node.dependencies.join(" "),
+            node.content
+        )
+    };
     let segments = iter::once(content[..start].to_string()).chain(
-        SegmentsScanner::new(group_content.as_str())
-            .map(|node| match node {
-                Node::Content(content) => {
-                    let lines = content.lines().map(|l| format!("{group_indentation}{l}"));
-                    DesugaredNode {
-                        name: group_name.to_string(),
-                        content: if content.ends_with("\n") {
-                            lines
-                                .chain(iter::once("".to_string()))
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        } else {
-                            lines.collect::<Vec<_>>().join("\n")
-                        },
-                        dependencies: iter::once("".to_string())
-                            .chain(group_dependencies.iter().map(|d| d.to_string()))
-                            .collect(),
-                    }
-                }
-                Node::Segment {
-                    name,
-                    content,
-                    dependencies,
-                    ..
-                } => DesugaredNode {
-                    name: format!("{group_name}/{name}"),
-                    content: content.to_string(),
+        SegmentsScanner::new(group_content.as_str()).map(|node| match node {
+            // Blank lines captured into the group are separators between
+            // inner segments, not content of the group itself: emit them
+            // as-is instead of a bare group segment. The empty trailing
+            // content node emits nothing.
+            Node::Content(content) if content.trim().is_empty() => content.to_string(),
+            Node::Content(content) => {
+                let lines = content.lines().map(|l| format!("{group_indentation}{l}"));
+                render(DesugaredNode {
+                    name: group_name.to_string(),
+                    content: if content.ends_with("\n") {
+                        lines
+                            .chain(iter::once("".to_string()))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    } else {
+                        lines.collect::<Vec<_>>().join("\n")
+                    },
                     dependencies: iter::once("".to_string())
-                        .chain(iter::once(group_name.to_string()))
-                        .chain(
-                            group_dependencies
-                                .iter()
-                                .map(|dep| handle_prefix(dep).unwrap_or_else(|| dep.to_string())),
-                        )
-                        .chain(dependencies.into_iter().map(|dep| {
-                            handle_prefix(dep).unwrap_or_else(|| format!("{group_name}/{dep}"))
-                        }))
+                        .chain(group_dependencies.iter().map(|d| d.to_string()))
                         .collect(),
-                },
-            })
-            .map(
-                |DesugaredNode {
-                     name,
-                     content,
-                     dependencies,
-                 }| format!("{}:{}\n{}", name, dependencies.join(" "), content),
-            ),
+                })
+            }
+            Node::Segment {
+                name,
+                content,
+                dependencies,
+                ..
+            } => render(DesugaredNode {
+                name: format!("{group_name}/{name}"),
+                content: content.to_string(),
+                dependencies: iter::once("".to_string())
+                    .chain(iter::once(group_name.to_string()))
+                    .chain(
+                        group_dependencies
+                            .iter()
+                            .map(|dep| handle_prefix(dep).unwrap_or_else(|| dep.to_string())),
+                    )
+                    .chain(dependencies.into_iter().map(|dep| {
+                        handle_prefix(dep).unwrap_or_else(|| format!("{group_name}/{dep}"))
+                    }))
+                    .collect(),
+            }),
+        }),
     );
     if group_content_end < content.len() {
         segments
@@ -300,6 +305,46 @@ group/baz: group group/bar
 group:
     popd"
         )
+    }
+
+    #[test]
+    fn should_desugar_group_with_empty_lines_between_segments() {
+        // Empty (zero-length) lines between inner segments belong to the
+        // group; only a non-empty line without the group indentation
+        // ends it. The blank line is preserved as a separator between
+        // the segments, not as a bare `a:` segment.
+        assert_eq!(
+            desugar("a/:\n  b:\n    foo\n\n  c:\n    bar\n"),
+            "a/b: a\n  foo\n\na/c: a\n  bar"
+        );
+    }
+
+    #[test]
+    fn should_desugar_group_with_multiple_empty_lines_between_segments() {
+        assert_eq!(
+            desugar("a/:\n  b:\n    foo\n\n\n  c:\n    bar\n"),
+            "a/b: a\n  foo\n\n\na/c: a\n  bar"
+        );
+    }
+
+    #[test]
+    fn should_desugar_nested_group_with_empty_lines_between_segments() {
+        assert_eq!(
+            desugar("a/:\n  b/:\n    c:\n      foo\n\n    d:\n      bar\n"),
+            "a/b/c: a a/b\n  foo\n\na/b/d: a a/b\n  bar"
+        );
+    }
+
+    #[test]
+    fn should_capture_trailing_empty_lines_into_group() {
+        // A trailing empty line is appended to the group but desugars
+        // away instead of a bare `a:` segment; the dedented segment
+        // after it stays outside the group.
+        assert_eq!(
+            desugar("a/:\n  b:\n    foo\n\nother:\n  bar\n"),
+            "a/b: a\n  foo\n\nother:\n  bar\n"
+        );
+        assert_eq!(desugar("a/:\n  b:\n    foo\n\n"), "a/b: a\n  foo\n");
     }
 
     #[test]
