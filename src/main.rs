@@ -18,14 +18,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(matches) = cli::get_matches()? else {
         return Ok(());
     };
-    let content = {
+    let (content, cwd) = {
         let mut stdin = std::io::stdin();
         if stdin.is_terminal() {
             cli::read_content_from_files(matches.get_one::<String>("input").unwrap())?
         } else {
             let mut input = String::new();
             stdin.read_to_string(&mut input)?;
-            input
+            (input, std::env::current_dir()?)
         }
     };
     let content = syntax::desugar(content.as_str())?;
@@ -44,5 +44,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_default()
         .map(|s| s.as_str())
         .collect();
-    printer.print(targets.as_slice(), content.as_str(), args)
+    printer.print(targets.as_slice(), content.as_str(), &cwd, args)
 }

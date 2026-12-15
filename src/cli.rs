@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
 
 use clap::ArgMatches;
 use clap::ValueHint;
@@ -17,22 +18,37 @@ use super::syntax;
 
 const DEFAULT_INPUT: &str = "[Mm]kfile*";
 
-pub fn read_content_from_files(pattern: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let mut files = Vec::new();
-    let mut filenames: Vec<_> = glob(pattern).unwrap().filter_map(Result::ok).collect();
-    if filenames.is_empty() {
-        let mut cwd = env::current_dir()?;
-        if cwd.pop() {
-            env::set_current_dir(cwd)?;
-            return read_content_from_files(pattern);
+/// Reads the files matching `pattern`, searching upward from the current
+/// directory for a relative pattern. Returns the concatenated content and
+/// the directory it was found in, which becomes the execution directory
+/// (scripts are written relative to the mkfile, not the invocation dir).
+/// The process working directory is never changed.
+pub fn read_content_from_files(
+    pattern: &str,
+) -> Result<(String, PathBuf), Box<dyn std::error::Error>> {
+    let mut dir = env::current_dir()?;
+    loop {
+        let search_pattern = if Path::new(pattern).is_absolute() {
+            pattern.to_owned()
+        } else {
+            dir.join(pattern).to_string_lossy().into_owned()
+        };
+        let mut filenames: Vec<_> = glob(&search_pattern)
+            .map_err(|e| format!("invalid input pattern '{pattern}': {e}"))?
+            .filter_map(Result::ok)
+            .collect();
+        if !filenames.is_empty() {
+            filenames.sort();
+            let mut files = Vec::new();
+            for path in filenames {
+                files.push(fs::read_to_string(path)?);
+            }
+            return Ok((files.join("\n"), dir));
         }
-        return Err("no mkfiles found".into());
+        if Path::new(pattern).is_absolute() || !dir.pop() {
+            return Err("no mkfiles found".into());
+        }
     }
-    filenames.sort();
-    for path in filenames {
-        files.push(fs::read_to_string(path)?);
-    }
-    Ok(files.join("\n"))
 }
 
 /// Recovers the `--input`/`-I` value from the raw command line.
@@ -81,7 +97,9 @@ fn targets_completer(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
         if stdin.is_terminal() {
             let pattern =
                 input_pattern_from_args(env::args_os()).unwrap_or_else(|| DEFAULT_INPUT.to_owned());
-            read_content_from_files(&pattern).unwrap_or_default()
+            read_content_from_files(&pattern)
+                .map(|(content, _)| content)
+                .unwrap_or_default()
         } else {
             let mut input = String::new();
             stdin.read_to_string(&mut input).unwrap_or_default();

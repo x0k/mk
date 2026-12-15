@@ -2,6 +2,7 @@ use std::{
     env,
     error::Error,
     ffi::OsStr,
+    fs::OpenOptions,
     io::Write,
     os::unix::{
         fs::PermissionsExt,
@@ -12,7 +13,6 @@ use std::{
 };
 
 use clap::ValueEnum;
-use rand::{RngExt, distr::Alphanumeric};
 
 use crate::graph;
 use crate::node::Node;
@@ -37,6 +37,39 @@ struct TempScript {
     path: PathBuf,
 }
 
+impl TempScript {
+    /// Creates the temp script file exclusively (`create_new`), so a stale
+    /// file from a dead process with a recycled pid is never truncated or
+    /// followed through a symlink; a numeric suffix disambiguates.
+    fn create(content: &[u8]) -> Result<TempScript, Box<dyn Error>> {
+        let mut counter = 0u32;
+        loop {
+            let suffix = if counter == 0 {
+                String::new()
+            } else {
+                format!("-{counter}")
+            };
+            let path = Path::join(
+                &env::temp_dir(),
+                format!("mk-{}{suffix}.tmp", std::process::id()),
+            );
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let script = TempScript { path };
+                    let mut permissions = file.metadata()?.permissions();
+                    permissions.set_mode(0o755);
+                    file.set_permissions(permissions)?;
+                    file.write_all(content)?;
+                    file.flush()?;
+                    return Ok(script);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => counter += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
 impl Drop for TempScript {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
@@ -48,6 +81,7 @@ impl Printer {
         &self,
         targets: &[&str],
         content: &str,
+        cwd: &Path,
         args: I,
     ) -> Result<(), Box<dyn Error>>
     where
@@ -85,22 +119,7 @@ impl Printer {
             }
             Self::Executor => {
                 let resolved = graph::resolve(&nodes, targets).map_err(target_not_found)?;
-                let prefix: String = rand::rng()
-                    .sample_iter(&Alphanumeric)
-                    .take(5)
-                    .map(char::from)
-                    .collect();
-                let path = Path::join(&env::temp_dir(), format!("mk-{}.tmp", prefix));
-                let script = TempScript { path: path.clone() };
-                {
-                    let mut file = std::fs::File::create(&path)?;
-                    let mut permissions = file.metadata()?.permissions();
-                    permissions.set_mode(0o755);
-                    file.set_permissions(permissions)?;
-                    file.write_all(resolved.as_bytes())?;
-                    file.flush()?;
-                }
-                let file_path = path.to_str().unwrap().to_string();
+                let script = TempScript::create(resolved.as_bytes())?;
                 // Ignore Ctrl+C/Ctrl+\ while waiting so mk reaps the child
                 // and removes the temp file instead of dying mid-wait. The
                 // child resets both dispositions to default before exec, so
@@ -108,8 +127,8 @@ impl Printer {
                 // disposition would otherwise be inherited across exec).
                 let prev_int = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
                 let prev_quit = unsafe { libc::signal(libc::SIGQUIT, libc::SIG_IGN) };
-                let mut command = Command::new(file_path);
-                command.args(args);
+                let mut command = Command::new(&script.path);
+                command.args(args).current_dir(cwd);
                 unsafe {
                     command.pre_exec(|| {
                         libc::signal(libc::SIGINT, libc::SIG_DFL);
