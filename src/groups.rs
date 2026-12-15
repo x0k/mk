@@ -64,13 +64,8 @@ fn get_group_len(content: &str, indentation: &str) -> usize {
 fn build_group_header(prefix: &str, content: &str, length: usize, deps: Vec<&str>) -> String {
     let d_list: String = if prefix.is_empty() {
         iter::once("")
-            .chain(deps.into_iter())
-            .map(|d| {
-                if d.starts_with("/") {
-                    return &d[1..];
-                }
-                d
-            })
+            .chain(deps)
+            .map(|d| d.strip_prefix('/').unwrap_or(d))
             .collect::<Vec<_>>()
             .join(" ")
     } else {
@@ -86,7 +81,7 @@ fn build_group_header(prefix: &str, content: &str, length: usize, deps: Vec<&str
             .join("")
     };
     // omit root slashes
-    return vec![&content[..length - 1], ":", d_list.as_str()].join("");
+    [&content[..length - 1], ":", d_list.as_str()].join("")
 }
 
 fn remove_parent_indentation(content: &str, indentation_len: usize) -> String {
@@ -122,7 +117,7 @@ fn desugar_groups(content: &str, prefix: &str) -> String {
     let group_indentation = detect_group_indentation(&content[group_content_start..]);
     // empty group
     if group_indentation.is_none() {
-        return vec![
+        return [
             build_group_header(prefix, content, length, group_dependencies).as_str(),
             "\n",
             desugar_groups(&content[group_content_start..], prefix).as_str(),

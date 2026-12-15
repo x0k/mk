@@ -53,8 +53,8 @@ pub fn resolve_segments<'a>(
             continue;
         }
         let old_size = targets.len();
-        if contains_glob_pattern_symbols(*target) {
-            let pattern = Pattern::new(*target).map_err(|_| *target)?;
+        if contains_glob_pattern_symbols(target) {
+            let pattern = Pattern::new(target).map_err(|_| *target)?;
             for name in graph.keys() {
                 if pattern.matches(name) {
                     targets.push(name);

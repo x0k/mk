@@ -43,21 +43,6 @@ impl Drop for TempScript {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn temp_script_removes_file_on_drop() {
-        let path = env::temp_dir().join(format!("mk-test-{}.tmp", std::process::id()));
-        std::fs::write(&path, b"script").unwrap();
-        {
-            let _script = TempScript { path: path.clone() };
-        }
-        assert!(!path.exists());
-    }
-}
-
 impl Printer {
     pub fn print<I, S>(
         &self,
@@ -164,5 +149,20 @@ impl Printer {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_script_removes_file_on_drop() {
+        let path = env::temp_dir().join(format!("mk-test-{}.tmp", std::process::id()));
+        std::fs::write(&path, b"script").unwrap();
+        {
+            let _script = TempScript { path: path.clone() };
+        }
+        assert!(!path.exists());
     }
 }

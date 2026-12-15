@@ -27,11 +27,11 @@ struct Meta {
 fn parse_meta() -> Option<Meta> {
     let meta: &'static toml::Table = Box::leak(Box::new(toml::from_str(META).ok()?));
     let package = meta.get("package")?.as_table()?;
-    return Some(Meta {
+    Some(Meta {
         name: package.get("name")?.as_str()?,
         description: package.get("description")?.as_str()?,
         version: package.get("version")?.as_str()?,
-    });
+    })
 }
 
 pub fn read_content_from_files(pattern: &str) -> Result<String, Box<dyn std::error::Error>> {
@@ -47,10 +47,7 @@ pub fn read_content_from_files(pattern: &str) -> Result<String, Box<dyn std::err
     }
     filenames.sort();
     for path in filenames {
-        match fs::read_to_string(path) {
-            Ok(content) => files.push(content),
-            Err(e) => return Err(e.into()),
-        }
+        files.push(fs::read_to_string(path)?);
     }
     Ok(files.join("\n"))
 }

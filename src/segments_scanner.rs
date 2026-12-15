@@ -4,9 +4,9 @@ use super::node::Node;
 
 #[derive(Debug, PartialEq, Eq)]
 enum StateKind {
-    SegmentNotDefined,
-    SegmentStarts,
-    SegmentContinued,
+    NotDefined,
+    Starts,
+    Continued,
 }
 
 #[derive(Debug)]
@@ -33,13 +33,13 @@ impl<'a> SegmentsScanner<'a> {
             cursor: 0,
             states: [
                 ScannerState {
-                    kind: StateKind::SegmentNotDefined,
+                    kind: StateKind::NotDefined,
                     segment: "",
                     dependencies: Vec::new(),
                     content_start_position: 0,
                 },
                 ScannerState {
-                    kind: StateKind::SegmentNotDefined,
+                    kind: StateKind::NotDefined,
                     segment: "",
                     dependencies: Vec::new(),
                     content_start_position: 0,
@@ -97,7 +97,7 @@ impl<'a> SegmentsScanner<'a> {
                 let dependencies = self.dependencies();
                 let content_start_position = self.cursor;
                 self.set_state(ScannerState {
-                    kind: StateKind::SegmentStarts,
+                    kind: StateKind::Starts,
                     segment: &content[..i],
                     dependencies,
                     content_start_position,
@@ -126,7 +126,7 @@ impl<'a> SegmentsScanner<'a> {
         if i == 0 {
             return false;
         }
-        self.states[self.current_state_index].kind = StateKind::SegmentContinued;
+        self.states[self.current_state_index].kind = StateKind::Continued;
         self.segment_indentation = &content[..i];
         if let Some(p) = find_new_line_index(&content[i..]) {
             self.cursor += i + p + 1;
@@ -152,7 +152,7 @@ impl<'a> SegmentsScanner<'a> {
 
     fn finish_segment(&mut self, content_start_position: usize) {
         self.set_state(ScannerState {
-            kind: StateKind::SegmentNotDefined,
+            kind: StateKind::NotDefined,
             segment: "",
             dependencies: Vec::new(),
             content_start_position,
@@ -190,8 +190,8 @@ mod tests {
     #[test]
     fn should_start_simple_segment() {
         let mut scanner = SegmentsScanner::new("foo:");
-        assert_eq!(scanner.start_segment(), true);
-        assert_eq!(scanner.state().kind, StateKind::SegmentStarts);
+        assert!(scanner.start_segment());
+        assert_eq!(scanner.state().kind, StateKind::Starts);
         assert_eq!(scanner.state().segment, "foo");
         assert_eq!(scanner.state().dependencies.len(), 0);
     }
@@ -199,8 +199,8 @@ mod tests {
     #[test]
     fn should_start_segment_with_dependencies() {
         let mut scanner = SegmentsScanner::new("foo: bar\nbaz");
-        assert_eq!(scanner.start_segment(), true);
-        assert_eq!(scanner.state().kind, StateKind::SegmentStarts);
+        assert!(scanner.start_segment());
+        assert_eq!(scanner.state().kind, StateKind::Starts);
         assert_eq!(scanner.state().segment, "foo");
         let deps = &scanner.state().dependencies;
         assert!(deps.len() == 1 && deps.contains(&"bar"));
@@ -209,14 +209,14 @@ mod tests {
     #[test]
     fn should_detect_indentation() {
         let mut scanner = SegmentsScanner::new("  content");
-        assert_eq!(scanner.continue_segment(), true);
+        assert!(scanner.continue_segment());
         assert_eq!(scanner.segment_indentation, "  ");
     }
 
     #[test]
     fn should_ignore_whitespace_tail() {
         let mut scanner = SegmentsScanner::new("\t\t  \t\t");
-        assert_eq!(scanner.continue_segment(), false);
+        assert!(!scanner.continue_segment());
     }
 }
 
@@ -230,7 +230,7 @@ impl<'a> Iterator for SegmentsScanner<'a> {
         loop {
             let initial_cursor = self.cursor;
             match self.state().kind {
-                StateKind::SegmentNotDefined => {
+                StateKind::NotDefined => {
                     if self.start_segment() {
                         let s = self.prev_state().content_start_position;
                         if initial_cursor - s > 0 {
@@ -239,7 +239,7 @@ impl<'a> Iterator for SegmentsScanner<'a> {
                     }
                 }
                 // TODO: Merge with `SegmentContinued` and rename to `SegmentDefined`
-                StateKind::SegmentStarts => {
+                StateKind::Starts => {
                     if !self.continue_segment() {
                         let segment = Node::Segment {
                             name: self.state().segment,
@@ -251,9 +251,9 @@ impl<'a> Iterator for SegmentsScanner<'a> {
                         return Some(segment);
                     }
                 }
-                StateKind::SegmentContinued => {
+                StateKind::Continued => {
                     self.complete_segment();
-                    let segment_end = if &self.cursor > &self.content.len() {
+                    let segment_end = if self.cursor > self.content.len() {
                         self.content.len()
                     } else {
                         self.cursor
@@ -269,7 +269,7 @@ impl<'a> Iterator for SegmentsScanner<'a> {
                 }
             }
             if self.done() {
-                if self.state().kind == StateKind::SegmentNotDefined {
+                if self.state().kind == StateKind::NotDefined {
                     return Some(Node::Content(
                         &self.content[self.state().content_start_position..],
                     ));
