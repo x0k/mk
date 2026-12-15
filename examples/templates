@@ -1,0 +1,22 @@
+@template tasks:
+    c:
+        pnpm run check
+    b:
+        pnpm run build
+
+@template package package_dir:
+    pushd package_dir
+    @use tasks
+    popd
+
+@template greet name:
+    echo hello name
+
+basic/:
+    @use package packages/basic-theme
+
+web/:
+    @use package apps/web
+
+hi:
+    @use greet world

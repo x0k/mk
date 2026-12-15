@@ -3,11 +3,12 @@ use std::{
     process::{Command, Stdio},
 };
 
-const INPUT: &str = include_str!("../examples/mkfilex");
-const EXPECTED: &str = include_str!("../examples/mkfilex.desugared");
+const GROUPS_INPUT: &str = include_str!("../examples/groups");
+const GROUPS_EXPECTED: &str = include_str!("../examples/groups.desugared");
+const TEMPLATES_INPUT: &str = include_str!("../examples/templates");
+const TEMPLATES_EXPECTED: &str = include_str!("../examples/templates.desugared");
 
-#[test]
-fn mkfilex_desugars_to_golden_file() {
+fn assert_desugars_to_golden(input: &str, expected: &str, name: &str) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_mk"))
         .args(["-P", "desugar-debug"])
         .stdin(Stdio::piped())
@@ -19,7 +20,7 @@ fn mkfilex_desugars_to_golden_file() {
         .stdin
         .take()
         .unwrap()
-        .write_all(INPUT.as_bytes())
+        .write_all(input.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(
@@ -29,9 +30,19 @@ fn mkfilex_desugars_to_golden_file() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        EXPECTED,
-        "examples/mkfilex no longer desugars to examples/mkfilex.desugared; \
-         regenerate it with `mk -P desugar-debug < examples/mkfilex > examples/mkfilex.desugared` \
+        expected,
+        "examples/{name} no longer desugars to examples/{name}.desugared; \
+         regenerate it with `mk -P desugar-debug < examples/{name} > examples/{name}.desugared` \
          and review the diff"
     );
+}
+
+#[test]
+fn groups_desugars_to_golden_file() {
+    assert_desugars_to_golden(GROUPS_INPUT, GROUPS_EXPECTED, "groups");
+}
+
+#[test]
+fn templates_desugar_to_golden_file() {
+    assert_desugars_to_golden(TEMPLATES_INPUT, TEMPLATES_EXPECTED, "templates");
 }

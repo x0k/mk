@@ -1,0 +1,24 @@
+
+
+
+basic:
+    pushd packages/basic-theme
+basic/c: basic
+    pnpm run check
+basic/b: basic
+    pnpm run build
+basic:
+    popd
+
+web:
+    pushd apps/web
+web/c: web
+    pnpm run check
+web/b: web
+    pnpm run build
+web:
+    popd
+
+hi:
+    echo hello world
+
