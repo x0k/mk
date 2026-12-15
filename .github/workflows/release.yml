@@ -1,0 +1,207 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  # Normal path: the release PR opened by prepare-release.yml is merged. The
+  # draft job below creates the tag, so this run does not depend on a tag
+  # push. The tag trigger stays for a manual `knope tag` fallback.
+  pull_request:
+    types: [closed]
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    # A closed PR only releases when it is the merged `release` branch.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.ref == 'release')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # The merge commit on master; `github.ref` for a tag push.
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+      - uses: knope-dev/action@19617851f9f13ab2f27a05989c55efb18aca3675 # v2.1.2
+        with:
+          version: 0.24.0
+      - id: version
+        run: |
+          set -euo pipefail
+          knope check --dry-run
+          version="$(awk -F'"' '/^\[package\]/{p=1} p && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+              exit 1
+            fi
+          fi
+          if ! grep -q "^## ${version} (" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Creates the version tag (merge path) and the still-unpublished draft
+  # release the binaries job attaches to, so a failure while building leaves
+  # no partial public release: the `release` job at the end uploads the
+  # assets to this same draft and publishes it (softprops publishes an
+  # existing draft after upload when `draft` is omitted).
+  draft:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # The merge commit on master; `github.ref` for a tag push.
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+      - name: Compose release notes
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          awk -v version="$version" '
+            index($0, "## " version " ") == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          if [ ! -s RELEASE_NOTES.md ]; then
+            echo "::error::CHANGELOG.md has no content for $version" >&2
+            exit 1
+          fi
+      - name: Tag the merge commit
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse "v$version" >/dev/null 2>&1; then
+            echo "tag v$version already exists (rerun?)"
+          else
+            git tag -a "v$version" -m "v$version"
+            # Pushed with GITHUB_TOKEN, so it does not start another release run.
+            git push origin "v$version"
+          fi
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          args=(--draft --title "mk v$version" --notes-file RELEASE_NOTES.md)
+          if [[ "$version" == *-* ]]; then args+=(--prerelease); fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "release v$version already exists (rerun?)"
+          else
+            gh release create "v$version" "${args[@]}"
+          fi
+
+  binaries:
+    needs: [version, draft]
+    strategy:
+      # One platform failing should not cancel the others' results.
+      fail-fast: false
+      matrix:
+        include:
+          # Cross compiles in a container with an older glibc than the
+          # runner, so the release works on distributions other than the
+          # CI image.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            cross: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            cross: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            cross: false
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            cross: false
+          # No Windows target: mk is a Unix-only tool. The executor writes
+          # a temp script, chmods it +x and spawns it directly
+          # (`std::os::unix::fs::PermissionsExt` in printer.rs), and
+          # mkfiles are shell scripts with shebangs.
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+      - uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-${{ matrix.target }}
+      - if: matrix.cross
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        with:
+          tool: cross
+      - name: Build (cross)
+        if: matrix.cross
+        run: cross build --release --locked --target ${{ matrix.target }}
+      - name: Build
+        if: "!matrix.cross"
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          target="${{ matrix.target }}"
+          name="mk-${version}-${target}"
+          mkdir -p "dist/${name}"
+          cp "target/${target}/release/mk" "dist/${name}/"
+          cp README.md LICENSE "dist/${name}/"
+          tar -C "dist/${name}" -czf "dist/${name}.tar.gz" .
+          rm -rf "dist/${name}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mk-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, draft, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: mk-*
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      # No `draft:` input: softprops finds the draft created by the draft
+      # job, uploads these files to it, and publishes it afterwards. The
+      # body was set when the draft was created, so no body_path is passed.
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: v${{ needs.version.outputs.version }}
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(needs.version.outputs.version, '-') }}

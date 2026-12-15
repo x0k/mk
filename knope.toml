@@ -1,0 +1,101 @@
+# Knope owns the version and CHANGELOG.md.
+#
+# One package: the `mk` crate. `Cargo.toml` is the single source of truth
+# for the version (the flake and the CLI both read it from there), and
+# `Cargo.lock` is updated through its `mk` entry, so no other files need
+# version entries. `knope check` fails when they drift.
+
+[package]
+versioned_files = [
+  "Cargo.toml",
+  { path = "Cargo.lock", dependency = "mk" },
+]
+changelog = "CHANGELOG.md"
+
+# Release notes come from change files, not commit messages, so a release
+# does not pull unrelated history into the changelog.
+[changes]
+ignore_conventional_commits = true
+
+# Link each entry to the pull request, commit and author that introduced it.
+# The fallback templates keep uncommitted or non-PR changes readable.
+[release_notes]
+change_templates = [
+  "### $summary\n\n$details\n\n_By [@$pr_author_login](https://github.com/$pr_author_login) in [#$pr_number](https://github.com/x0k/mk/pull/$pr_number) ([`$commit_hash`](https://github.com/x0k/mk/commit/$commit_hash))._",
+  "- $summary ([#$pr_number](https://github.com/x0k/mk/pull/$pr_number), [`$commit_hash`](https://github.com/x0k/mk/commit/$commit_hash)) by [@$pr_author_login](https://github.com/$pr_author_login)",
+  "### $summary\n\n$details\n\n_By $commit_author_name ([`$commit_hash`](https://github.com/x0k/mk/commit/$commit_hash))._",
+  "- $summary by $commit_author_name ([`$commit_hash`](https://github.com/x0k/mk/commit/$commit_hash))",
+  "### $summary\n\n$details",
+  "- $summary",
+]
+
+# `knope check --dry-run` validates the config and that every manifest agrees.
+[[workflows]]
+name = "check"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+allow_empty = true
+
+# `knope document-change` writes a Markdown change file in `.changeset/`.
+[[workflows]]
+name = "document-change"
+
+[[workflows.steps]]
+type = "CreateChangeFile"
+
+# `knope prepare` writes the next changelog section and bumps the manifests,
+# but leaves the commit to you so the diff can be reviewed first.
+[[workflows]]
+name = "prepare"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+# `knope prepare-release` is what CI runs on every push to master: it does
+# the same bump on a `release` branch, pushes it and opens (or updates) a
+# pull request. Merging that PR starts the release workflow.
+[[workflows]]
+name = "prepare-release"
+
+[[workflows.steps]]
+type = "Command"
+command = "git switch -C release"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+[[workflows.steps]]
+type = "Command"
+command = "git commit -m \"chore: release $version\""
+
+[workflows.steps.variables]
+"$version" = "Version"
+
+# Knope runs commands without a shell, so `&&` would be passed as arguments.
+[[workflows.steps]]
+type = "Command"
+command = "git push --force --set-upstream origin release"
+
+[[workflows.steps]]
+type = "CreatePullRequest"
+base = "master"
+
+[workflows.steps.title]
+template = "chore: release $version"
+
+[workflows.steps.body]
+template = "Merging this pull request releases **v$version**.\n\n$changelog"
+
+# `knope tag` creates vX.Y.Z for the prepared version. Pushing that tag is
+# the manual fallback; normally the merged release pull request creates it.
+[[workflows]]
+name = "tag"
+
+[[workflows.steps]]
+type = "Release"
+
+# Needed by `CreatePullRequest` in the `prepare-release` workflow.
+[github]
+owner = "x0k"
+repo = "mk"
