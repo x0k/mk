@@ -1,5 +1,13 @@
 use std::{
-    env, error::Error, ffi::OsStr, io::Write, os::unix::fs::PermissionsExt, path::Path,
+    env,
+    error::Error,
+    ffi::OsStr,
+    io::Write,
+    os::unix::{
+        fs::PermissionsExt,
+        process::{CommandExt, ExitStatusExt},
+    },
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -20,6 +28,34 @@ pub enum Printer {
 
 fn target_not_found(target: &str) -> Box<dyn Error> {
     format!("target not found: {}", target).into()
+}
+
+/// Removes the temp script file on drop, including on error returns and
+/// panics. (The executor ignores SIGINT/SIGQUIT while waiting so this also
+/// runs when the user interrupts with Ctrl+C.)
+struct TempScript {
+    path: PathBuf,
+}
+
+impl Drop for TempScript {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_script_removes_file_on_drop() {
+        let path = env::temp_dir().join(format!("mk-test-{}.tmp", std::process::id()));
+        std::fs::write(&path, b"script").unwrap();
+        {
+            let _script = TempScript { path: path.clone() };
+        }
+        assert!(!path.exists());
+    }
 }
 
 impl Printer {
@@ -70,7 +106,7 @@ impl Printer {
                     .map(char::from)
                     .collect();
                 let path = Path::join(&env::temp_dir(), format!("mk-{}.tmp", prefix));
-                let file_path = path.to_str().unwrap().to_string();
+                let script = TempScript { path: path.clone() };
                 {
                     let mut file = std::fs::File::create(&path)?;
                     let mut permissions = file.metadata()?.permissions();
@@ -79,8 +115,52 @@ impl Printer {
                     file.write_all(resolved.as_bytes())?;
                     file.flush()?;
                 }
-                Command::new(file_path).args(args).spawn()?.wait()?;
-                std::fs::remove_file(path)?;
+                let file_path = path.to_str().unwrap().to_string();
+                // Ignore Ctrl+C/Ctrl+\ while waiting so mk reaps the child
+                // and removes the temp file instead of dying mid-wait. The
+                // child resets both dispositions to default before exec, so
+                // the terminal signal still reaches it (an ignored
+                // disposition would otherwise be inherited across exec).
+                let prev_int = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+                let prev_quit = unsafe { libc::signal(libc::SIGQUIT, libc::SIG_IGN) };
+                let mut command = Command::new(file_path);
+                command.args(args);
+                unsafe {
+                    command.pre_exec(|| {
+                        libc::signal(libc::SIGINT, libc::SIG_DFL);
+                        libc::signal(libc::SIGQUIT, libc::SIG_DFL);
+                        Ok(())
+                    });
+                }
+                let status = command.spawn().and_then(|mut child| child.wait());
+                drop(script);
+                // Restore dispositions before exiting or re-raising, as
+                // `process::exit` below skips destructors.
+                unsafe {
+                    libc::signal(libc::SIGINT, prev_int);
+                    libc::signal(libc::SIGQUIT, prev_quit);
+                }
+                let status = status?;
+                match status.signal() {
+                    Some(sig @ (libc::SIGINT | libc::SIGQUIT)) => {
+                        let prev = if sig == libc::SIGINT {
+                            prev_int
+                        } else {
+                            prev_quit
+                        };
+                        if prev == libc::SIG_DFL {
+                            unsafe { libc::raise(sig) };
+                        }
+                        std::process::exit(128 + sig);
+                    }
+                    Some(sig) => std::process::exit(128 + sig),
+                    None => {
+                        let code = status.code().unwrap_or(1);
+                        if code != 0 {
+                            std::process::exit(code);
+                        }
+                    }
+                }
                 Ok(())
             }
         }
