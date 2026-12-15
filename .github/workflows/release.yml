@@ -5,7 +5,7 @@ on:
     tags:
       - "v*"
   # Normal path: the release PR opened by prepare-release.yml is merged. The
-  # draft job below creates the tag, so this run does not depend on a tag
+  # release job below creates the tag, so this run does not depend on a tag
   # push. The tag trigger stays for a manual `knope tag` fallback.
   pull_request:
     types: [closed]
@@ -50,65 +50,8 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Creates the version tag (merge path) and the still-unpublished draft
-  # release the binaries job attaches to, so a failure while building leaves
-  # no partial public release: the `release` job at the end uploads the
-  # assets to this same draft and publishes it (softprops publishes an
-  # existing draft after upload when `draft` is omitted).
-  draft:
-    needs: version
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          # The merge commit on master; `github.ref` for a tag push.
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
-      - name: Compose release notes
-        run: |
-          set -euo pipefail
-          version="${{ needs.version.outputs.version }}"
-          awk -v version="$version" '
-            index($0, "## " version " ") == 1 { found = 1; next }
-            found && /^## / { exit }
-            found { print }
-          ' CHANGELOG.md > RELEASE_NOTES.md
-          if [ ! -s RELEASE_NOTES.md ]; then
-            echo "::error::CHANGELOG.md has no content for $version" >&2
-            exit 1
-          fi
-      - name: Tag the merge commit
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          version="${{ needs.version.outputs.version }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git rev-parse "v$version" >/dev/null 2>&1; then
-            echo "tag v$version already exists (rerun?)"
-          else
-            git tag -a "v$version" -m "v$version"
-            # Pushed with GITHUB_TOKEN, so it does not start another release run.
-            git push origin "v$version"
-          fi
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version="${{ needs.version.outputs.version }}"
-          args=(--draft --title "mk v$version" --notes-file RELEASE_NOTES.md)
-          if [[ "$version" == *-* ]]; then args+=(--prerelease); fi
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "release v$version already exists (rerun?)"
-          else
-            gh release create "v$version" "${args[@]}"
-          fi
-
   binaries:
-    needs: [version, draft]
+    needs: version
     strategy:
       # One platform failing should not cancel the others' results.
       fail-fast: false
@@ -131,8 +74,8 @@ jobs:
             cross: false
           # No Windows target: mk is a Unix-only tool. The executor writes
           # a temp script, chmods it +x and spawns it directly
-          # (`std::os::unix::fs::PermissionsExt` in printer.rs), and
-          # mkfiles are shell scripts with shebangs.
+          # (`std::os::unix::fs::PermissionsExt` in printer.rs), relying on
+          # Unix shebang execution, which Windows does not support.
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,8 +116,11 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Runs only after the binaries are built, so the published release
+  # appears once, complete with assets. A rerun after a partial create
+  # replaces the uploaded assets via `gh release upload --clobber`.
   release:
-    needs: [version, draft, binaries]
+    needs: [version, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -188,20 +134,46 @@ jobs:
           path: dist
           pattern: mk-*
           merge-multiple: true
-      - name: Checksums
+      - name: Compose release notes and checksums
         run: |
           set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          awk -v version="$version" '
+            index($0, "## " version " ") == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          if [ ! -s RELEASE_NOTES.md ]; then
+            echo "::error::CHANGELOG.md has no content for $version" >&2
+            exit 1
+          fi
           cd dist
           sha256sum ./*.tar.gz > SHA256SUMS
           cat SHA256SUMS
-      # No `draft:` input: softprops finds the draft created by the draft
-      # job, uploads these files to it, and publishes it afterwards. The
-      # body was set when the draft was created, so no body_path is passed.
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          tag_name: v${{ needs.version.outputs.version }}
-          files: |
-            dist/*.tar.gz
-            dist/SHA256SUMS
-          fail_on_unmatched_files: true
-          prerelease: ${{ contains(needs.version.outputs.version, '-') }}
+      - name: Tag the merge commit
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse "v$version" >/dev/null 2>&1; then
+            echo "tag v$version already exists (rerun?)"
+          else
+            git tag -a "v$version" -m "v$version"
+            # Pushed with GITHUB_TOKEN, so it does not start another release run.
+            git push origin "v$version"
+          fi
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          args=(--title "mk v$version" --notes-file RELEASE_NOTES.md)
+          if [[ "$version" == *-* ]]; then args+=(--prerelease); fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            gh release upload "v$version" dist/*.tar.gz dist/SHA256SUMS --clobber
+          else
+            gh release create "v$version" "${args[@]}" dist/*.tar.gz dist/SHA256SUMS
+          fi
