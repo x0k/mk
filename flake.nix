@@ -1,11 +1,7 @@
 {
   description = "Simple text preprocessor for content segmentation";
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.05";
-    fenix = {
-      url = "github:nix-community/fenix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.11";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -13,7 +9,6 @@
     {
       self,
       nixpkgs,
-      fenix,
       flake-utils,
     }:
     flake-utils.lib.eachDefaultSystem (
@@ -21,31 +16,23 @@
       let
         pkgs = import nixpkgs { inherit system; };
         manifest = (pkgs.lib.importTOML ./Cargo.toml).package;
-        f =
-          with fenix.packages.${system};
-          combine [
-            stable.toolchain
-          ];
       in
       {
-        packages.default =
-          (pkgs.makeRustPlatform {
-            cargo = f;
-            rustc = f;
-            cargo-auditable = pkgs.cargo-auditable;
-          }).buildRustPackage
-            {
-              pname = manifest.name;
-              version = manifest.version;
-              cargoLock = {
-                lockFile = ./Cargo.lock;
-              };
-              src = pkgs.lib.cleanSource ./.;
-            };
+        packages.default = pkgs.rustPlatform.buildRustPackage {
+          pname = manifest.name;
+          version = manifest.version;
+          cargoLock = {
+            lockFile = ./Cargo.lock;
+          };
+          src = pkgs.lib.cleanSource ./.;
+        };
         devShells.default = pkgs.mkShell {
-          inherit nixpkgs;
-          buildInputs = [
-            f
+          buildInputs = with pkgs; [
+            cargo
+            rustc
+            clippy
+            rustfmt
+            rust-analyzer
           ];
         };
       }
