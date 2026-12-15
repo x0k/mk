@@ -35,6 +35,43 @@ pub fn read_content_from_files(pattern: &str) -> Result<String, Box<dyn std::err
     Ok(files.join("\n"))
 }
 
+/// Recovers the `--input`/`-I` value from the raw command line.
+///
+/// Value completers only receive the word being completed, never the
+/// parsed values of sibling arguments, so the pattern `mk` will read is
+/// re-derived here the way the shell typed it. Handles `-I value`,
+/// `-Ivalue`, `--input value`, and `--input=value`; the last one wins, as
+/// in clap. Scanning stops at `--`. An empty pattern counts as unset.
+fn input_pattern_from_args<I>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
+    let mut pattern = None;
+    let mut iter = args.into_iter().peekable();
+    let _ = iter.next(); // program name
+    // clap_complete's shell wrappers pass the completed command line after
+    // a literal `--`; skip that separator. A later `--` is the user's own
+    // terminator and stops the scan below.
+    if iter.peek().and_then(|arg| arg.to_str()) == Some("--") {
+        let _ = iter.next();
+    }
+    while let Some(arg) = iter.next() {
+        let Some(arg) = arg.to_str() else { continue };
+        if arg == "--" {
+            break;
+        } else if let Some(value) = arg.strip_prefix("--input=") {
+            pattern = Some(value.to_owned());
+        } else if arg == "--input" || arg == "-I" {
+            if let Some(value) = iter.next().and_then(|v| v.into_string().ok()) {
+                pattern = Some(value);
+            }
+        } else if let Some(value) = arg.strip_prefix("-I") {
+            pattern = Some(value.to_owned());
+        }
+    }
+    pattern.filter(|pattern| !pattern.is_empty())
+}
+
 fn targets_completer(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
     let Some(current) = current.to_str() else {
         return vec![];
@@ -42,7 +79,9 @@ fn targets_completer(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
     let content = {
         let mut stdin = std::io::stdin();
         if stdin.is_terminal() {
-            read_content_from_files(DEFAULT_INPUT).unwrap_or_default()
+            let pattern =
+                input_pattern_from_args(env::args_os()).unwrap_or_else(|| DEFAULT_INPUT.to_owned());
+            read_content_from_files(&pattern).unwrap_or_default()
         } else {
             let mut input = String::new();
             stdin.read_to_string(&mut input).unwrap_or_default();
@@ -116,4 +155,59 @@ pub fn get_matches() -> Result<Option<ArgMatches>, Box<dyn std::error::Error>> {
         return Ok(None);
     }
     Ok(Some(matches))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pattern(args: &[&str]) -> Option<String> {
+        input_pattern_from_args(args.iter().map(std::ffi::OsString::from))
+    }
+
+    #[test]
+    fn input_pattern_defaults_when_flag_absent() {
+        assert_eq!(pattern(&["mk", "ma"]), None);
+        assert_eq!(pattern(&["mk", "-P", "executor", "ma"]), None);
+        assert_eq!(pattern(&["mk", "-I"]), None);
+    }
+
+    #[test]
+    fn input_pattern_accepts_all_flag_forms() {
+        assert_eq!(
+            pattern(&["mk", "-I", "alt*", "ma"]),
+            Some("alt*".to_owned())
+        );
+        assert_eq!(pattern(&["mk", "-Ialt*", "ma"]), Some("alt*".to_owned()));
+        assert_eq!(
+            pattern(&["mk", "--input", "alt*", "ma"]),
+            Some("alt*".to_owned())
+        );
+        assert_eq!(
+            pattern(&["mk", "--input=alt*", "ma"]),
+            Some("alt*".to_owned())
+        );
+    }
+
+    #[test]
+    fn input_pattern_last_value_wins_and_stops_at_double_dash() {
+        assert_eq!(
+            pattern(&["mk", "-I", "a*", "--input=b*", "ma"]),
+            Some("b*".to_owned())
+        );
+        // The user's own `--` terminator hides everything after it.
+        assert_eq!(pattern(&["mk", "mk", "--", "-I", "a*", "ma"]), None);
+        assert_eq!(pattern(&["mk", "--input=", "ma"]), None);
+    }
+
+    #[test]
+    fn input_pattern_skips_clap_complete_separator() {
+        // Shell wrappers invoke `mk -- <words>` with _CLAP_COMPLETE_INDEX
+        // pointing at the word being completed.
+        assert_eq!(
+            pattern(&["mk", "--", "mk", "-I", "alt*", "b"]),
+            Some("alt*".to_owned())
+        );
+        assert_eq!(pattern(&["mk", "--", "mk", "b"]), None);
+    }
 }

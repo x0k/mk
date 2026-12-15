@@ -184,9 +184,6 @@ app: l/lib1/build l/lib2/build
 
 ## Completions
 
-> [!NOTE]
-> Completions ignore the `input` argument.
-
 Source completions with `bash`:
 
 `echo "source <(COMPLETE=bash mk)" >> ~/.bashrc`
