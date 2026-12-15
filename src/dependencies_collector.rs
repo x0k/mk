@@ -1,26 +1,25 @@
 pub struct DependenciesCollector<'a> {
     content: &'a str,
-    word_begin: isize,
+    word_begin: Option<usize>,
 }
 
 impl<'a> DependenciesCollector<'a> {
     pub fn new(content: &'a str) -> Self {
         Self {
             content,
-            word_begin: -1,
+            word_begin: None,
         }
     }
 
     fn start_if_not_started(&mut self, start: usize) {
-        if self.word_begin == -1 {
-            self.word_begin = start as isize;
+        if self.word_begin.is_none() {
+            self.word_begin = Some(start);
         }
     }
 
     fn collect_if_started(&mut self, end: usize, deps: &mut Vec<&'a str>) {
-        if self.word_begin != -1 {
-            deps.push(&self.content[self.word_begin as usize..end]);
-            self.word_begin = -1;
+        if let Some(begin) = self.word_begin.take() {
+            deps.push(&self.content[begin..end]);
         }
     }
 

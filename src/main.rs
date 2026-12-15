@@ -25,6 +25,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             let mut input = String::new();
             stdin.read_to_string(&mut input)?;
+            if input.trim().is_empty() {
+                return Err(
+                    "no input: stdin is empty — pipe mkfile content via stdin or specify input files with -I/--input"
+                        .into(),
+                );
+            }
             (input, std::env::current_dir()?)
         }
     };

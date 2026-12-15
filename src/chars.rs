@@ -1,17 +1,14 @@
-pub fn is_new_line(&(_, c): &(usize, char)) -> bool {
-    c == '\n'
-}
-
 pub fn find_new_line_index(content: &str) -> Option<usize> {
-    content.char_indices().find(is_new_line).map(|(i, _)| i)
-}
-
-pub fn is_not_indentation(&(_, c): &(usize, char)) -> bool {
-    !c.is_whitespace() || c == '\n'
+    content
+        .char_indices()
+        .find(|&(_, c)| c == '\n')
+        .map(|(i, _)| i)
 }
 
 pub fn find_not_indentation(content: &str) -> Option<(usize, char)> {
-    content.char_indices().find(is_not_indentation)
+    content
+        .char_indices()
+        .find(|&(_, c)| !c.is_whitespace() || c == '\n')
 }
 
 pub fn contains_glob_pattern_symbols(content: &str) -> bool {

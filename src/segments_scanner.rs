@@ -5,8 +5,7 @@ use super::node::Node;
 #[derive(Debug, PartialEq, Eq)]
 enum StateKind {
     NotDefined,
-    Starts,
-    Continued,
+    Defined,
 }
 
 #[derive(Debug)]
@@ -97,7 +96,7 @@ impl<'a> SegmentsScanner<'a> {
                 let dependencies = self.dependencies();
                 let content_start_position = self.cursor;
                 self.set_state(ScannerState {
-                    kind: StateKind::Starts,
+                    kind: StateKind::Defined,
                     segment: &content[..i],
                     dependencies,
                     content_start_position,
@@ -126,7 +125,6 @@ impl<'a> SegmentsScanner<'a> {
         if i == 0 {
             return false;
         }
-        self.states[self.current_state_index].kind = StateKind::Continued;
         self.segment_indentation = &content[..i];
         if let Some(p) = find_new_line_index(&content[i..]) {
             self.cursor += i + p + 1;
@@ -191,7 +189,7 @@ mod tests {
     fn should_start_simple_segment() {
         let mut scanner = SegmentsScanner::new("foo:");
         assert!(scanner.start_segment());
-        assert_eq!(scanner.state().kind, StateKind::Starts);
+        assert_eq!(scanner.state().kind, StateKind::Defined);
         assert_eq!(scanner.state().segment, "foo");
         assert_eq!(scanner.state().dependencies.len(), 0);
     }
@@ -200,7 +198,7 @@ mod tests {
     fn should_start_segment_with_dependencies() {
         let mut scanner = SegmentsScanner::new("foo: bar\nbaz");
         assert!(scanner.start_segment());
-        assert_eq!(scanner.state().kind, StateKind::Starts);
+        assert_eq!(scanner.state().kind, StateKind::Defined);
         assert_eq!(scanner.state().segment, "foo");
         let deps = &scanner.state().dependencies;
         assert!(deps.len() == 1 && deps.contains(&"bar"));
@@ -238,31 +236,35 @@ impl<'a> Iterator for SegmentsScanner<'a> {
                         }
                     }
                 }
-                // TODO: Merge with `SegmentContinued` and rename to `SegmentDefined`
-                StateKind::Starts => {
+                StateKind::Defined => {
                     if !self.continue_segment() {
+                        let name = self.state().segment;
+                        let dependencies =
+                            std::mem::take(&mut self.states[self.current_state_index].dependencies);
                         let segment = Node::Segment {
-                            name: self.state().segment,
-                            dependencies: self.state().dependencies.clone(),
+                            name,
+                            dependencies,
                             indentation: "",
                             content: "",
                         };
                         self.finish_segment(initial_cursor);
                         return Some(segment);
                     }
-                }
-                StateKind::Continued => {
                     self.complete_segment();
                     let segment_end = if self.cursor > self.content.len() {
                         self.content.len()
                     } else {
                         self.cursor
                     };
+                    let name = self.state().segment;
+                    let content_start = self.state().content_start_position;
+                    let dependencies =
+                        std::mem::take(&mut self.states[self.current_state_index].dependencies);
                     let segment = Node::Segment {
-                        name: self.state().segment,
-                        dependencies: self.state().dependencies.clone(),
+                        name,
+                        content: &self.content[content_start..segment_end],
+                        dependencies,
                         indentation: self.segment_indentation,
-                        content: &self.content[self.state().content_start_position..segment_end],
                     };
                     self.finish_segment(segment_end);
                     return Some(segment);
@@ -275,14 +277,18 @@ impl<'a> Iterator for SegmentsScanner<'a> {
                     ));
                 }
                 let content_start = self.state().content_start_position;
+                let name = self.state().segment;
+                let content = if content_start < self.content.len() {
+                    &self.content[content_start..]
+                } else {
+                    ""
+                };
+                let dependencies =
+                    std::mem::take(&mut self.states[self.current_state_index].dependencies);
                 return Some(Node::Segment {
-                    name: self.state().segment,
-                    content: if content_start < self.content.len() {
-                        &self.content[self.state().content_start_position..]
-                    } else {
-                        ""
-                    },
-                    dependencies: self.state().dependencies.clone(),
+                    name,
+                    content,
+                    dependencies,
                     indentation: self.segment_indentation,
                 });
             }

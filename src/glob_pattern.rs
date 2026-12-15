@@ -1,27 +1,27 @@
 use std::collections::HashSet;
 use std::iter;
 
-use glob::Pattern;
+use glob::{Pattern, PatternError};
 
 use super::chars::*;
 use super::node::Node;
 use super::segments_scanner::SegmentsScanner;
 
+pub fn matching_segments<'a>(
+    segments: impl Iterator<Item = &'a str>,
+    pattern_str: &str,
+) -> Result<Vec<&'a str>, PatternError> {
+    let pattern = Pattern::new(pattern_str)?;
+    Ok(segments
+        .filter(|segment| pattern.matches(segment))
+        .collect())
+}
+
 fn resolve_glob_pattern<'a>(segments: &[&'a str], pattern_str: &'a str) -> HashSet<&'a str> {
-    let mut result = HashSet::new();
-    match Pattern::new(pattern_str) {
-        Ok(pattern) => {
-            for segment in segments {
-                if pattern.matches(segment) {
-                    result.insert(*segment);
-                }
-            }
-        }
-        Err(_) => {
-            result.insert(pattern_str);
-        }
+    match matching_segments(segments.iter().copied(), pattern_str) {
+        Ok(matched) => matched.into_iter().collect(),
+        Err(_) => HashSet::from([pattern_str]),
     }
-    result
 }
 
 pub fn desugar(content: &str) -> String {

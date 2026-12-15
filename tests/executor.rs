@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    io::Read,
     io::Write,
     os::unix::process::{CommandExt, ExitStatusExt},
     path::{Path, PathBuf},
@@ -166,4 +167,44 @@ fn executor_propagates_success_and_removes_temp_script() {
 fn executor_propagates_failure_code_and_removes_temp_script() {
     let status = run_and_assert_clean("#!/bin/sh\n\nfail:\n    exit 3\n", "fail");
     assert_eq!(status.code(), Some(3));
+}
+
+#[test]
+fn empty_stdin_reports_no_input() {
+    let tmp = test_tmpdir("empty-stdin");
+    let project = tmp.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        project.join("mkfile"),
+        "#!/bin/sh\n\nok:\n    echo executor-ok\n",
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mk"));
+    command
+        .arg("-P")
+        .arg("executor")
+        .arg("ok")
+        .current_dir(&project)
+        .env("TMPDIR", &tmp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().unwrap();
+    let status = wait_timeout(&mut child, 10);
+    assert_eq!(status.code(), Some(1));
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(stderr.contains("no input"), "stderr: {stderr}");
+    assert!(
+        temp_files(&tmp).is_empty(),
+        "temp script leaked: {:?}",
+        temp_files(&tmp)
+    );
+    let _ = fs::remove_dir_all(&tmp);
 }

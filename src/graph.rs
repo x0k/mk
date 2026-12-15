@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use glob::Pattern;
-
 use super::chars::*;
+use super::glob_pattern::matching_segments;
 use super::node::Node;
 
 fn make_graph<'a>(nodes: &[Node<'a>]) -> HashMap<&'a str, HashSet<&'a str>> {
@@ -13,7 +12,13 @@ fn make_graph<'a>(nodes: &[Node<'a>]) -> HashMap<&'a str, HashSet<&'a str>> {
             Node::Segment {
                 name, dependencies, ..
             } => {
-                graph.insert(name, dependencies.iter().cloned().collect());
+                // Duplicate definitions merge their dependencies; every
+                // body is emitted by `resolve`, so every declared dep
+                // must be honored.
+                graph
+                    .entry(name)
+                    .or_default()
+                    .extend(dependencies.iter().cloned());
             }
         }
     }
@@ -54,12 +59,8 @@ pub fn resolve_segments<'a>(
         }
         let old_size = targets.len();
         if contains_glob_pattern_symbols(target) {
-            let pattern = Pattern::new(target).map_err(|_| *target)?;
-            for name in graph.keys() {
-                if pattern.matches(name) {
-                    targets.push(name);
-                }
-            }
+            let matched = matching_segments(graph.keys().copied(), target).map_err(|_| *target)?;
+            targets.extend(matched);
         }
         if targets.len() == old_size {
             return Err(*target);
@@ -181,6 +182,37 @@ mod tests {
             resolve(nodes, &["bar"]),
             Ok("foo content\nbar content".to_string())
         );
+    }
+
+    #[test]
+    fn should_resolve_union_of_duplicate_definition_dependencies() {
+        let nodes = &[
+            Node::Segment {
+                name: "a",
+                content: "a1\n",
+                dependencies: vec!["b"],
+                indentation: "",
+            },
+            Node::Segment {
+                name: "a",
+                content: "a2\n",
+                dependencies: vec!["c"],
+                indentation: "",
+            },
+            Node::Segment {
+                name: "b",
+                content: "B\n",
+                dependencies: Vec::new(),
+                indentation: "",
+            },
+            Node::Segment {
+                name: "c",
+                content: "C\n",
+                dependencies: Vec::new(),
+                indentation: "",
+            },
+        ];
+        assert_eq!(resolve(nodes, &["a"]), Ok("a1\na2\nB\nC\n".to_string()));
     }
 
     #[test]
